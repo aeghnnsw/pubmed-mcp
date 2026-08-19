@@ -23,10 +23,11 @@ class PubMedClient:
             api_key: NCBI API key for increased rate limits
             email: Email address for API requests (recommended)
         """
-        self.api_key = api_key
-        self.email = email
+        self.api_key = api_key.strip() if api_key else None
+        self.email = email.strip() if email else None
         self.last_request_time = 0
-        self.rate_limit_delay = 0.34 if api_key else 0.34  # ~3 requests per second
+        # NCBI: 3 req/s without a key, 10 req/s with a key
+        self.rate_limit_delay = 0.1 if self.api_key else (1 / 3)
     
     def _make_request(self, endpoint: str, params: Dict[str, str]) -> requests.Response:
         """
