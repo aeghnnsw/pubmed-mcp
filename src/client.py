@@ -14,6 +14,7 @@ class PubMedClient:
     """Client for interacting with PubMed E-utilities API."""
     
     BASE_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+    TOOL_NAME = "pubmed-mcp"
     
     def __init__(self, api_key: Optional[str] = None, email: Optional[str] = None):
         """
@@ -40,7 +41,7 @@ class PubMedClient:
         Returns:
             Response object
         """
-        # Add common parameters
+        params['tool'] = self.TOOL_NAME
         if self.api_key:
             params['api_key'] = self.api_key
         if self.email:

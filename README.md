@@ -205,7 +205,9 @@ Alternatively, you can specify the API key directly in the Claude Desktop config
 
 - **Without API key**: 3 requests per second
 - **With API key**: 10 requests per second
-- **Batch size limit**: 50 articles per batch request
+- **Batch size limit**: 50 PMIDs per batch/summary call (`truncated` + `dropped_count` if more were requested)
+- **Search cap**: `max_results` is 1–200 (same truncation fields)
+- Every NCBI call sends `tool=pubmed-mcp` (and `email` / `api_key` when configured)
 
 ## Error Handling
 
@@ -223,8 +225,9 @@ pubmed-mcp/
 ├── server.py              # Main MCP server implementation
 ├── src/config.py          # Loads ~/.pubmed-mcp/.env then repo .env
 ├── src/client.py          # PubMed API client wrapper
+├── src/limits.py          # max_results / PMID batch caps
 ├── Makefile               # install / configure / print-mcp
-├── requirements.txt       # Python dependencies
+├── pyproject.toml         # Project metadata and dependencies
 ├── .gitignore            # Git ignore file
 ├── README.md             # This file
 ├── .env.example          # Environment variables template

@@ -8,6 +8,7 @@ from typing import List, Optional
 from mcp.server.fastmcp import FastMCP
 from src.config import load_pubmed_env
 from src.client import PubMedClient
+from src.limits import clamp_max_results, limit_pmids
 
 load_pubmed_env()
 
@@ -46,8 +47,8 @@ def search_articles(
         if not query.strip():
             return {"error": "Query cannot be empty"}
         
-        if max_results < 1 or max_results > 200:
-            max_results = min(max(max_results, 1), 200)
+        max_results_clamp = clamp_max_results(max_results)
+        max_results = max_results_clamp["max_results"]
         
         if sort not in ["relevance", "pub_date", "first_author"]:
             sort = "relevance"
@@ -64,7 +65,11 @@ def search_articles(
             "total_count": results["total_count"],
             "query_used": query,
             "results_returned": len(results["pmids"]),
-            "sort_order": sort
+            "sort_order": sort,
+            "max_results": max_results,
+            "max_results_requested": max_results_clamp["max_results_requested"],
+            "truncated": max_results_clamp["truncated"],
+            "dropped_count": max_results_clamp["dropped_count"],
         }
         
     except Exception as e:
@@ -164,9 +169,8 @@ def download_articles_batch(
         if not pmids_clean:
             return {"error": "No valid PMIDs provided"}
         
-        # Limit batch size to prevent timeout
-        if len(pmids_clean) > 50:
-            pmids_clean = pmids_clean[:50]
+        pmid_batch = limit_pmids(pmids_clean)
+        pmids_clean = pmid_batch["pmids"]
         
         if format_type not in ["abstract", "medline", "full"]:
             format_type = "abstract"
@@ -187,7 +191,10 @@ def download_articles_batch(
             "format_type": format_type,
             "return_mode": return_mode,
             "article_count": len(pmids_clean),
-            "content_length": len(content)
+            "content_length": len(content),
+            "truncated": pmid_batch["truncated"],
+            "dropped_count": pmid_batch["dropped_count"],
+            "requested_count": pmid_batch["requested_count"],
         }
         
     except Exception as e:
@@ -223,9 +230,8 @@ def get_article_summaries(pmids: List[str]) -> dict:
         if not pmids_clean:
             return {"error": "No valid PMIDs provided"}
         
-        # Limit batch size
-        if len(pmids_clean) > 50:
-            pmids_clean = pmids_clean[:50]
+        pmid_batch = limit_pmids(pmids_clean)
+        pmids_clean = pmid_batch["pmids"]
         
         # Get summaries
         summaries = pubmed_client.get_article_summary(pmids_clean)
@@ -234,7 +240,10 @@ def get_article_summaries(pmids: List[str]) -> dict:
             "pmids": pmids_clean,
             "summaries": summaries,
             "article_count": len(pmids_clean),
-            "content_length": len(summaries)
+            "content_length": len(summaries),
+            "truncated": pmid_batch["truncated"],
+            "dropped_count": pmid_batch["dropped_count"],
+            "requested_count": pmid_batch["requested_count"],
         }
         
     except Exception as e:

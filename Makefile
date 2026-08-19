@@ -11,7 +11,7 @@ CONFIG_FILE := $(CONFIG_DIR)/.env
 install:
 	python3 -m venv "$(VENV)"
 	"$(PIP)" install --upgrade pip
-	"$(PIP)" install -r "$(ROOT)/requirements.txt"
+	"$(PIP)" install -e "$(ROOT)"
 
 configure:
 	@mkdir -p "$(CONFIG_DIR)"
