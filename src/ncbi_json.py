@@ -10,6 +10,22 @@ def resolve_efetch_retmode(requested: str) -> str:
     return requested
 
 
+def map_esearch_sort(sort: str) -> str:
+    """Map our sort names to NCBI ESearch sort values."""
+    if sort == "pub_date":
+        return "pub+date"
+    return sort
+
+
+def citation_format_warning(format_type: str) -> Optional[str]:
+    if format_type == "full":
+        return (
+            "format_type=full is PubMed citation XML, not PMC full text. "
+            "Use get_article_summaries for metadata or return_mode=text for a readable abstract."
+        )
+    return None
+
+
 def parse_esearch(payload: Dict[str, Any]) -> Dict[str, Any]:
     result = payload.get("esearchresult") or {}
     pmids = [str(pmid) for pmid in (result.get("idlist") or [])]

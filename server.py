@@ -3,22 +3,20 @@ PubMed MCP Server
 Provides article search and download functionality through Model Context Protocol.
 """
 
-import os
-from typing import List, Optional
+from typing import List
 from mcp.server.fastmcp import FastMCP
 from src.config import load_pubmed_env
 from src.client import PubMedClient
 from src.limits import clamp_max_results, limit_pmids
+from src.ncbi_json import citation_format_warning
 
-load_pubmed_env()
+settings = load_pubmed_env()
 
-# Initialize MCP server
 mcp = FastMCP("PubMed")
 
-# Initialize PubMed client
 pubmed_client = PubMedClient(
-    api_key=os.getenv('NCBI_API_KEY'),
-    email=os.getenv('NCBI_EMAIL')
+    api_key=settings.api_key,
+    email=settings.email,
 )
 
 
@@ -29,21 +27,27 @@ def search_articles(
     sort: str = "relevance"
 ) -> dict:
     """
-    Search PubMed for articles matching the query.
+    Search PubMed for articles matching the query. Returns PMIDs only — call
+    get_article_summaries next for titles, DOIs, and PMCID. Field tags work
+    (e.g. CRISPR[Title], Smith J[Author], 2023[PDAT], Nature[Journal]).
     
     Args:
-        query: Search query string (e.g., "COVID-19 vaccines", "machine learning AND healthcare")
-        max_results: Maximum number of results to return (default: 20, max: 200)
-        sort: Sort order - "relevance", "pub_date", or "first_author" (default: "relevance")
+        query: Search query string (e.g., "COVID-19 vaccines", "CRISPR[Title]")
+        max_results: Maximum number of PMIDs to return (default: 20, max: 200)
+        sort: Sort order - "relevance", "pub_date" (newest first), or "first_author"
     
     Returns:
         Dictionary containing:
         - pmids: List of PubMed IDs
-        - total_count: Total number of matching articles
+        - total_count: Total matching articles (not just this page)
         - query_used: The search query that was executed
+        - query_translation: How NCBI interpreted the query
+        - results_returned: Number of PMIDs in this response
+        - sort_order: Sort order used
+        - truncated: True if max_results was clamped to 200
+        - dropped_count: How many requested results were dropped by the cap
     """
     try:
-        # Validate inputs
         if not query.strip():
             return {"error": "Query cannot be empty"}
         
@@ -53,7 +57,6 @@ def search_articles(
         if sort not in ["relevance", "pub_date", "first_author"]:
             sort = "relevance"
         
-        # Perform search
         results = pubmed_client.search_articles(
             query=query,
             max_results=max_results,
@@ -88,26 +91,30 @@ def download_article(
     return_mode: str = "xml"
 ) -> dict:
     """
-    Download article details by PubMed ID.
+    Download a PubMed citation by PubMed ID (abstract / MEDLINE). This is not
+    PMC full text. Prefer get_article_summaries for title/authors/DOI; use this
+    when you need the abstract. Prefer return_mode=text; xml is large.
     
     Args:
         pmid: PubMed ID (e.g., "33073741")
-        format_type: Content format - "abstract", "medline", or "full" (default: "abstract")
+        format_type: Content format - "abstract", "medline", or "full" (default: "abstract").
+            "full" is still citation XML, not PDF/HTML.
         return_mode: Return format - "xml" or "text" (default: "xml"). "json" falls back to XML.
     
     Returns:
         Dictionary containing:
         - pmid: The PubMed ID
-        - content: Article content in requested format
+        - content: Article content in the format NCBI actually served
         - format_type: Format type used
-        - return_mode: Return mode used
+        - return_mode: Format served ("xml" or "text")
+        - requested_return_mode: Format the caller asked for
+        - content_length: Length of content
+        - warning: Present when format_type is "full" (not PMC full text)
     """
     try:
-        # Validate inputs
         if not pmid.strip():
             return {"error": "PMID cannot be empty"}
         
-        # Clean PMID (remove any non-numeric characters)
         pmid_clean = ''.join(filter(str.isdigit, pmid))
         if not pmid_clean:
             return {"error": "PMID must contain numeric characters"}
@@ -118,14 +125,13 @@ def download_article(
         if return_mode not in ["xml", "text", "json"]:
             return_mode = "xml"
         
-        # Fetch article
         fetched = pubmed_client.fetch_article(
             pmid=pmid_clean,
             rettype=format_type,
             retmode=return_mode
         )
         
-        return {
+        result = {
             "pmid": pmid_clean,
             "content": fetched["content"],
             "format_type": format_type,
@@ -133,6 +139,10 @@ def download_article(
             "requested_return_mode": fetched["requested_return_mode"],
             "content_length": len(fetched["content"]),
         }
+        warning = citation_format_warning(format_type)
+        if warning:
+            result["warning"] = warning
+        return result
         
     except Exception as e:
         return {"error": f"Download failed: {str(e)}"}
@@ -145,27 +155,34 @@ def download_articles_batch(
     return_mode: str = "xml"
 ) -> dict:
     """
-    Download multiple articles by PubMed IDs in a single request.
+    Download multiple PubMed citations in a single request. Returns one combined
+    blob, not per-article JSON. Cap is 50 PMIDs; extras are dropped. Same limits
+    as download_article: not PMC full text; prefer return_mode=text.
     
     Args:
         pmids: List of PubMed IDs (e.g., ["33073741", "33073726"])
-        format_type: Content format - "abstract", "medline", or "full" (default: "abstract")
+        format_type: Content format - "abstract", "medline", or "full" (default: "abstract").
+            "full" is still citation XML, not PDF/HTML.
         return_mode: Return format - "xml" or "text" (default: "xml"). "json" falls back to XML.
     
     Returns:
         Dictionary containing:
-        - pmids: List of requested PMIDs
+        - pmids: List of PMIDs actually fetched
         - content: Combined article content
         - format_type: Format type used
-        - return_mode: Return mode used
-        - article_count: Number of articles requested
+        - return_mode: Format served ("xml" or "text")
+        - requested_return_mode: Format the caller asked for
+        - article_count: Number of articles fetched
+        - content_length: Length of content
+        - truncated: True if more than 50 PMIDs were requested
+        - dropped_count: How many PMIDs were dropped by the cap
+        - requested_count: Number of valid PMIDs before the cap
+        - warning: Present when format_type is "full" (not PMC full text)
     """
     try:
-        # Validate inputs
         if not pmids or len(pmids) == 0:
             return {"error": "PMIDs list cannot be empty"}
         
-        # Clean PMIDs
         pmids_clean = []
         for pmid in pmids:
             pmid_clean = ''.join(filter(str.isdigit, str(pmid)))
@@ -184,14 +201,13 @@ def download_articles_batch(
         if return_mode not in ["xml", "text", "json"]:
             return_mode = "xml"
         
-        # Fetch articles
         fetched = pubmed_client.fetch_articles_batch(
             pmids=pmids_clean,
             rettype=format_type,
             retmode=return_mode
         )
         
-        return {
+        result = {
             "pmids": pmids_clean,
             "content": fetched["content"],
             "format_type": format_type,
@@ -203,6 +219,10 @@ def download_articles_batch(
             "dropped_count": pmid_batch["dropped_count"],
             "requested_count": pmid_batch["requested_count"],
         }
+        warning = citation_format_warning(format_type)
+        if warning:
+            result["warning"] = warning
+        return result
         
     except Exception as e:
         return {"error": f"Batch download failed: {str(e)}"}
@@ -211,23 +231,28 @@ def download_articles_batch(
 @mcp.tool()
 def get_article_summaries(pmids: List[str]) -> dict:
     """
-    Get document summaries for articles (metadata without abstracts).
+    Get structured article metadata (title, authors, journal, date, DOI, PMCID).
+    Call this after search_articles. Does not include abstracts — use
+    download_article for those. Cap is 50 PMIDs per call.
     
     Args:
         pmids: List of PubMed IDs (e.g., ["33073741", "33073726"])
     
     Returns:
         Dictionary containing:
-        - articles: Allowlisted metadata from ESummary JSON 2.0
-        - errors: Per-PMID NCBI errors (invalid IDs)
+        - pmids: List of requested PMIDs after cleaning
+        - articles: Allowlisted metadata from ESummary JSON 2.0 (includes retracted, has_abstract)
+        - errors: Per-PMID NCBI errors (invalid IDs are not in articles)
         - article_count: Number of parsed articles
+        - return_mode: "json" when NCBI JSON parsed
+        - truncated: True if more than 50 PMIDs were requested
+        - dropped_count: How many PMIDs were dropped by the cap
+        - requested_count: Number of valid PMIDs before the cap
     """
     try:
-        # Validate inputs
         if not pmids or len(pmids) == 0:
             return {"error": "PMIDs list cannot be empty"}
         
-        # Clean PMIDs
         pmids_clean = []
         for pmid in pmids:
             pmid_clean = ''.join(filter(str.isdigit, str(pmid)))

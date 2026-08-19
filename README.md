@@ -1,14 +1,14 @@
 # PubMed MCP Server
 
-A Model Context Protocol (MCP) server that provides access to PubMed's E-utilities API for searching and downloading scientific articles. This server enables LLM applications to search PubMed's vast database of biomedical literature and retrieve article metadata, abstracts, and full content.
+A Model Context Protocol (MCP) server that provides access to PubMed's E-utilities API for searching and downloading scientific articles. This server enables LLM applications to search PubMed and retrieve citation metadata and abstracts (not PMC full text).
 
 ## Features
 
 - **Article Search**: Search PubMed database with flexible query terms
-- **Article Download**: Retrieve full article metadata, abstracts, and available content  
-- **Batch Operations**: Download multiple articles in a single request
-- **Article Summaries**: Get document summaries with metadata
-- **Multiple Formats**: Support for XML, JSON, and text output formats
+- **Article Summaries**: Structured JSON metadata (title, authors, DOI, PMCID)
+- **Article Download**: PubMed citation/abstract (not PMC full text)
+- **Batch Operations**: Up to 50 citations per request
+- **Multiple Formats**: XML or MEDLINE text for citations; JSON for search and summaries
 - **Rate Limiting**: Automatic rate limiting to respect PubMed API limits
 - **Error Handling**: Robust error handling for API failures
 
@@ -76,16 +76,11 @@ The server will start and listen for MCP connections via stdio.
 Search PubMed for articles matching a query.
 
 **Parameters:**
-- `query` (string, required): Search query (e.g., "COVID-19 vaccines", "machine learning AND healthcare")
-- `max_results` (int, optional): Maximum results to return (default: 20, max: 200)
-- `sort` (string, optional): Sort order - "relevance", "pub_date", or "first_author" (default: "relevance")
+- `query`: PubMed query. Prefer field tags: `CRISPR[Title]`, `2023[PDAT]`, `Smith J[Author]`
+- `max_results`: default 20, hard cap 200 (`truncated` if clamped)
+- `sort`: `relevance` (default), `pub_date` (newest first), `first_author`
 
-**Returns:**
-- `pmids`: List of PubMed IDs
-- `total_count`: Total number of matching articles
-- `query_used`: The search query executed
-- `results_returned`: Number of results returned
-- `sort_order`: Sort order used
+**Returns:** PMIDs plus `total_count`, `query_translation`, truncation fields. No titles — use `get_article_summaries`.
 
 **Example:**
 ```json
@@ -98,35 +93,18 @@ Search PubMed for articles matching a query.
 
 #### 2. `download_article`
 
-Download article details by PubMed ID.
+Citation record (abstract / MEDLINE), **not** PMC full text.
 
 **Parameters:**
-- `pmid` (string, required): PubMed ID (e.g., "33073741")
-- `format_type` (string, optional): Content format - "abstract", "medline", or "full" (default: "abstract")
-- `return_mode` (string, optional): `"xml"` or `"text"` (default: `"xml"`). `"json"` is not a real PubMed EFetch format and falls back to XML.
+- `pmid`
+- `format_type`: `abstract` (default), `medline`, or `full` (still citation XML; response includes a `warning`)
+- `return_mode`: `xml` or `text`. Prefer `text`. `json` falls back to XML.
 
-**Returns:**
-- `pmid`: The PubMed ID
-- `content`: Article content in the format NCBI actually served
-- `format_type`: Format type used
-- `return_mode`: Format served (`xml` or `text`)
-- `requested_return_mode`: Format the caller asked for
-- `content_length`: Length of content
+**Returns:** `content`, `return_mode` actually served, `requested_return_mode`
 
 #### 3. `download_articles_batch`
 
-Download multiple articles in a single request.
-
-**Parameters:**
-- `pmids` (list, required): List of PubMed IDs
-- `format_type` (string, optional): Content format (default: "abstract")
-- `return_mode` (string, optional): Return format (default: "xml")
-
-**Returns:**
-- `pmids`: List of requested PMIDs
-- `content`: Combined article content
-- `article_count`: Number of articles requested
-- `content_length`: Length of content
+Same as `download_article`, one combined blob. Max 50 PMIDs; extras set `truncated` / `dropped_count`.
 
 #### 4. `get_article_summaries`
 

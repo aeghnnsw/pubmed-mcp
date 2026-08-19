@@ -8,7 +8,12 @@ import requests
 import time
 from typing import Dict, List, Optional, Union
 
-from src.ncbi_json import parse_esearch, parse_esummary, resolve_efetch_retmode
+from src.ncbi_json import (
+    map_esearch_sort,
+    parse_esearch,
+    parse_esummary,
+    resolve_efetch_retmode,
+)
 
 
 class PubMedClient:
@@ -83,7 +88,7 @@ class PubMedClient:
             'term': query,
             'retmax': str(max_results),
             'retmode': 'json',
-            'sort': sort
+            'sort': map_esearch_sort(sort),
         }
         
         response = self._make_request('esearch.fcgi', params)
