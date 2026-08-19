@@ -14,43 +14,39 @@ A Model Context Protocol (MCP) server that provides access to PubMed's E-utiliti
 
 ## Installation
 
-### Quick Setup (Recommended)
+1. **Clone** this repository
+2. **Install**:
+   ```bash
+   make install
+   ```
+   Creates a virtual environment and installs dependencies.
+3. **Configure NCBI credentials** (optional but recommended):
+   ```bash
+   make configure
+   ```
+   Prompts for your API key and email, then writes `~/.pubmed-mcp/.env` (mode `600`).
+   To overwrite an existing file: `make configure FORCE=1`.
+4. **Print a Cursor / Claude Desktop snippet**:
+   ```bash
+   make print-mcp
+   ```
 
-1. **Clone or download** this repository
-2. **Run the setup script**:
-   ```bash
-   ./setup.sh
-   ```
-   This will create a virtual environment, install dependencies, and provide next steps.
-
-### Manual Setup
-
-1. **Clone or download** this repository
-2. **Create and activate virtual environment**:
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-3. **Install dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. **Configure environment** (optional but recommended):
-   ```bash
-   cp .env.example .env
-   # Edit .env file with your NCBI API key and email
-   ```
+Get a free NCBI API key at: https://www.ncbi.nlm.nih.gov/account/settings/
 
 ## Configuration
 
-### Environment Variables
+Credentials are loaded in this order (later files only fill missing keys; process env always wins):
 
-Create a `.env` file with the following optional configuration:
+1. `NCBI_API_KEY` / `NCBI_EMAIL` already in the environment (for example Cursor `mcp.json` `env`)
+2. `~/.pubmed-mcp/.env`
+3. A repo-local `.env` (legacy; still works if you already have one)
 
-- `NCBI_API_KEY`: Your NCBI API key (increases rate limit from 3 to 10 requests/second)
-- `NCBI_EMAIL`: Your email address (recommended by NCBI for API usage tracking)
+Variables:
 
-Get your free NCBI API key at: https://www.ncbi.nlm.nih.gov/account/settings/
+- `NCBI_API_KEY`: NCBI API key (increases rate limit from 3 to 10 requests/second)
+- `NCBI_EMAIL`: Email address (recommended by NCBI for API usage tracking)
+
+The server does not create `~/.pubmed-mcp/` on startup. Use `make configure` or copy `.env.example` to `~/.pubmed-mcp/.env`.
 
 ## Usage
 
@@ -167,9 +163,9 @@ Get document summaries for articles (metadata without full content).
 
 ## Integration with Claude Desktop
 
-### Option 1: Using .env file (Recommended)
+### Option 1: Home config file (Recommended)
 
-If you configured your API key in the `.env` file during installation:
+Run `make configure` so credentials live in `~/.pubmed-mcp/.env`, then `make print-mcp` and paste the result. It looks like:
 
 ```json
 {
@@ -201,7 +197,7 @@ Alternatively, you can specify the API key directly in the Claude Desktop config
 }
 ```
 
-**Recommendation**: Use Option 1 (.env file) for better security and easier management.
+**Recommendation**: Use Option 1 (`~/.pubmed-mcp/.env`) so secrets stay out of the clone and out of `mcp.json`.
 
 **Note**: Make sure to use the full path to the Python executable in the virtual environment (`venv/bin/python`) to ensure the correct dependencies are available.
 
@@ -225,13 +221,14 @@ The server provides comprehensive error handling:
 ```
 pubmed-mcp/
 ├── server.py              # Main MCP server implementation
-├── pubmed_client.py       # PubMed API client wrapper
+├── src/config.py          # Loads ~/.pubmed-mcp/.env then repo .env
+├── src/client.py          # PubMed API client wrapper
+├── Makefile               # install / configure / print-mcp
 ├── requirements.txt       # Python dependencies
-├── setup.sh              # Automated setup script
 ├── .gitignore            # Git ignore file
 ├── README.md             # This file
 ├── .env.example          # Environment variables template
-└── venv/                 # Virtual environment (created by setup)
+└── venv/                 # Virtual environment (created by make install)
 ```
 
 ### Dependencies

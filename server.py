@@ -5,12 +5,11 @@ Provides article search and download functionality through Model Context Protoco
 
 import os
 from typing import List, Optional
-from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
-from pubmed_client import PubMedClient
+from src.config import load_pubmed_env
+from src.client import PubMedClient
 
-# Load environment variables
-load_dotenv()
+load_pubmed_env()
 
 # Initialize MCP server
 mcp = FastMCP("PubMed")
