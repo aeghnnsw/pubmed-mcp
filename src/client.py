@@ -3,11 +3,12 @@ PubMed API client for E-utilities integration.
 Provides methods for searching and fetching articles from PubMed database.
 """
 
+import json
 import requests
 import time
-import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Union
-from urllib.parse import urlencode
+
+from src.ncbi_json import parse_esearch, parse_esummary, resolve_efetch_retmode
 
 
 class PubMedClient:
@@ -81,105 +82,125 @@ class PubMedClient:
             'db': 'pubmed',
             'term': query,
             'retmax': str(max_results),
-            'retmode': 'xml',
+            'retmode': 'json',
             'sort': sort
         }
         
         response = self._make_request('esearch.fcgi', params)
-        
-        # Parse XML response
-        root = ET.fromstring(response.text)
-        
-        # Extract PMIDs
-        pmids = []
-        id_list = root.find('IdList')
-        if id_list is not None:
-            pmids = [id_elem.text for id_elem in id_list.findall('Id')]
-        
-        # Extract total count
-        count_elem = root.find('Count')
-        total_count = int(count_elem.text) if count_elem is not None else 0
-        
-        return {
-            'pmids': pmids,
-            'total_count': total_count
-        }
+        try:
+            return parse_esearch(response.json())
+        except (ValueError, json.JSONDecodeError, AttributeError, TypeError):
+            return {
+                'pmids': [],
+                'total_count': 0,
+                'query_translation': '',
+                'raw': response.text,
+                'return_mode': 'text',
+            }
     
     def fetch_article(
         self, 
         pmid: str, 
         rettype: str = "abstract", 
         retmode: str = "xml"
-    ) -> str:
+    ) -> Dict[str, str]:
         """
         Fetch article details by PMID.
         
         Args:
             pmid: PubMed ID
             rettype: Return type ('abstract', 'medline', 'full')
-            retmode: Return format ('xml', 'text', 'json')
+            retmode: Requested return format ('xml', 'text', 'json')
             
         Returns:
-            Article data as string
+            content plus the retmode NCBI actually served
         """
+        requested = retmode
+        actual = resolve_efetch_retmode(requested)
         params = {
             'db': 'pubmed',
             'id': pmid,
             'rettype': rettype,
-            'retmode': retmode
+            'retmode': actual
         }
         
         response = self._make_request('efetch.fcgi', params)
-        return response.text
+        return {
+            'content': response.text,
+            'return_mode': actual,
+            'requested_return_mode': requested,
+        }
     
     def fetch_articles_batch(
         self, 
         pmids: List[str], 
         rettype: str = "abstract", 
         retmode: str = "xml"
-    ) -> str:
+    ) -> Dict[str, str]:
         """
         Fetch multiple articles by PMIDs in a single request.
         
         Args:
             pmids: List of PubMed IDs
             rettype: Return type ('abstract', 'medline', 'full')
-            retmode: Return format ('xml', 'text', 'json')
+            retmode: Requested return format ('xml', 'text', 'json')
             
         Returns:
-            Combined article data as string
+            Combined article data plus the retmode NCBI actually served
         """
         if not pmids:
-            return ""
+            return {
+                'content': '',
+                'return_mode': resolve_efetch_retmode(retmode),
+                'requested_return_mode': retmode,
+            }
         
+        requested = retmode
+        actual = resolve_efetch_retmode(requested)
         params = {
             'db': 'pubmed',
             'id': ','.join(pmids),
             'rettype': rettype,
-            'retmode': retmode
+            'retmode': actual
         }
         
         response = self._make_request('efetch.fcgi', params)
-        return response.text
+        return {
+            'content': response.text,
+            'return_mode': actual,
+            'requested_return_mode': requested,
+        }
     
-    def get_article_summary(self, pmids: List[str]) -> str:
+    def get_article_summary(self, pmids: List[str]) -> Dict:
         """
-        Get document summaries for articles.
+        Get document summaries for articles (ESummary JSON version=2.0).
         
         Args:
             pmids: List of PubMed IDs
             
         Returns:
-            XML summary data
+            Parsed articles and per-PMID errors. If NCBI does not return JSON,
+            includes the raw body under 'raw'.
         """
         if not pmids:
-            return ""
+            return {"articles": [], "errors": []}
             
         params = {
             'db': 'pubmed',
             'id': ','.join(pmids),
-            'retmode': 'xml'
+            'retmode': 'json',
+            'version': '2.0',
         }
         
         response = self._make_request('esummary.fcgi', params)
-        return response.text
+        try:
+            parsed = parse_esummary(response.json())
+            parsed['return_mode'] = 'json'
+            return parsed
+        except (ValueError, json.JSONDecodeError, AttributeError, TypeError):
+            return {
+                'articles': [],
+                'errors': [],
+                'raw': response.text,
+                'return_mode': 'xml',
+            }

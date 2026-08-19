@@ -103,13 +103,14 @@ Download article details by PubMed ID.
 **Parameters:**
 - `pmid` (string, required): PubMed ID (e.g., "33073741")
 - `format_type` (string, optional): Content format - "abstract", "medline", or "full" (default: "abstract")
-- `return_mode` (string, optional): Return format - "xml", "text", or "json" (default: "xml")
+- `return_mode` (string, optional): `"xml"` or `"text"` (default: `"xml"`). `"json"` is not a real PubMed EFetch format and falls back to XML.
 
 **Returns:**
 - `pmid`: The PubMed ID
-- `content`: Article content in requested format
+- `content`: Article content in the format NCBI actually served
 - `format_type`: Format type used
-- `return_mode`: Return mode used
+- `return_mode`: Format served (`xml` or `text`)
+- `requested_return_mode`: Format the caller asked for
 - `content_length`: Length of content
 
 #### 3. `download_articles_batch`
@@ -129,15 +130,16 @@ Download multiple articles in a single request.
 
 #### 4. `get_article_summaries`
 
-Get document summaries for articles (metadata without full content).
+Get document summaries (ESummary JSON 2.0). No abstracts — use `download_article` for those.
 
 **Parameters:**
 - `pmids` (list, required): List of PubMed IDs
 
 **Returns:**
-- `pmids`: List of requested PMIDs
-- `summaries`: XML summary data
-- `article_count`: Number of articles requested
+- `articles`: title, authors, journal, pubdate, doi, pmcid, pubtype, retracted, has_abstract
+- `errors`: NCBI errors for invalid PMIDs
+- `article_count`: Number of parsed articles
+- `truncated` / `dropped_count` if more than 50 PMIDs were requested
 
 ## Search Query Examples
 
@@ -226,6 +228,7 @@ pubmed-mcp/
 ├── src/config.py          # Loads ~/.pubmed-mcp/.env then repo .env
 ├── src/client.py          # PubMed API client wrapper
 ├── src/limits.py          # max_results / PMID batch caps
+├── src/ncbi_json.py       # ESearch / ESummary JSON allowlist
 ├── Makefile               # install / configure / print-mcp
 ├── pyproject.toml         # Project metadata and dependencies
 ├── .gitignore            # Git ignore file

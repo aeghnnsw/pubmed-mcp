@@ -60,10 +60,11 @@ def search_articles(
             sort=sort
         )
         
-        return {
+        payload = {
             "pmids": results["pmids"],
             "total_count": results["total_count"],
             "query_used": query,
+            "query_translation": results.get("query_translation") or "",
             "results_returned": len(results["pmids"]),
             "sort_order": sort,
             "max_results": max_results,
@@ -71,6 +72,10 @@ def search_articles(
             "truncated": max_results_clamp["truncated"],
             "dropped_count": max_results_clamp["dropped_count"],
         }
+        if results.get("raw"):
+            payload["raw"] = results["raw"]
+            payload["return_mode"] = results.get("return_mode", "text")
+        return payload
         
     except Exception as e:
         return {"error": f"Search failed: {str(e)}"}
@@ -88,7 +93,7 @@ def download_article(
     Args:
         pmid: PubMed ID (e.g., "33073741")
         format_type: Content format - "abstract", "medline", or "full" (default: "abstract")
-        return_mode: Return format - "xml", "text", or "json" (default: "xml")
+        return_mode: Return format - "xml" or "text" (default: "xml"). "json" falls back to XML.
     
     Returns:
         Dictionary containing:
@@ -114,7 +119,7 @@ def download_article(
             return_mode = "xml"
         
         # Fetch article
-        content = pubmed_client.fetch_article(
+        fetched = pubmed_client.fetch_article(
             pmid=pmid_clean,
             rettype=format_type,
             retmode=return_mode
@@ -122,10 +127,11 @@ def download_article(
         
         return {
             "pmid": pmid_clean,
-            "content": content,
+            "content": fetched["content"],
             "format_type": format_type,
-            "return_mode": return_mode,
-            "content_length": len(content)
+            "return_mode": fetched["return_mode"],
+            "requested_return_mode": fetched["requested_return_mode"],
+            "content_length": len(fetched["content"]),
         }
         
     except Exception as e:
@@ -144,7 +150,7 @@ def download_articles_batch(
     Args:
         pmids: List of PubMed IDs (e.g., ["33073741", "33073726"])
         format_type: Content format - "abstract", "medline", or "full" (default: "abstract")
-        return_mode: Return format - "xml", "text", or "json" (default: "xml")
+        return_mode: Return format - "xml" or "text" (default: "xml"). "json" falls back to XML.
     
     Returns:
         Dictionary containing:
@@ -179,7 +185,7 @@ def download_articles_batch(
             return_mode = "xml"
         
         # Fetch articles
-        content = pubmed_client.fetch_articles_batch(
+        fetched = pubmed_client.fetch_articles_batch(
             pmids=pmids_clean,
             rettype=format_type,
             retmode=return_mode
@@ -187,11 +193,12 @@ def download_articles_batch(
         
         return {
             "pmids": pmids_clean,
-            "content": content,
+            "content": fetched["content"],
             "format_type": format_type,
-            "return_mode": return_mode,
+            "return_mode": fetched["return_mode"],
+            "requested_return_mode": fetched["requested_return_mode"],
             "article_count": len(pmids_clean),
-            "content_length": len(content),
+            "content_length": len(fetched["content"]),
             "truncated": pmid_batch["truncated"],
             "dropped_count": pmid_batch["dropped_count"],
             "requested_count": pmid_batch["requested_count"],
@@ -204,16 +211,16 @@ def download_articles_batch(
 @mcp.tool()
 def get_article_summaries(pmids: List[str]) -> dict:
     """
-    Get document summaries for articles (metadata without full content).
+    Get document summaries for articles (metadata without abstracts).
     
     Args:
         pmids: List of PubMed IDs (e.g., ["33073741", "33073726"])
     
     Returns:
         Dictionary containing:
-        - pmids: List of requested PMIDs
-        - summaries: XML summary data
-        - article_count: Number of articles requested
+        - articles: Allowlisted metadata from ESummary JSON 2.0
+        - errors: Per-PMID NCBI errors (invalid IDs)
+        - article_count: Number of parsed articles
     """
     try:
         # Validate inputs
@@ -233,18 +240,21 @@ def get_article_summaries(pmids: List[str]) -> dict:
         pmid_batch = limit_pmids(pmids_clean)
         pmids_clean = pmid_batch["pmids"]
         
-        # Get summaries
         summaries = pubmed_client.get_article_summary(pmids_clean)
         
-        return {
+        result = {
             "pmids": pmids_clean,
-            "summaries": summaries,
-            "article_count": len(pmids_clean),
-            "content_length": len(summaries),
+            "articles": summaries.get("articles", []),
+            "errors": summaries.get("errors", []),
+            "article_count": len(summaries.get("articles", [])),
+            "return_mode": summaries.get("return_mode", "json"),
             "truncated": pmid_batch["truncated"],
             "dropped_count": pmid_batch["dropped_count"],
             "requested_count": pmid_batch["requested_count"],
         }
+        if summaries.get("raw"):
+            result["raw"] = summaries["raw"]
+        return result
         
     except Exception as e:
         return {"error": f"Summary retrieval failed: {str(e)}"}
