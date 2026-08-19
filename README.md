@@ -1,56 +1,52 @@
 # PubMed MCP Server
 
-A Model Context Protocol (MCP) server that provides access to PubMed's E-utilities API for searching and downloading scientific articles. This server enables LLM applications to search PubMed's vast database of biomedical literature and retrieve article metadata, abstracts, and full content.
+A Model Context Protocol (MCP) server that provides access to PubMed's E-utilities API for searching and downloading scientific articles. This server enables LLM applications to search PubMed and retrieve citation metadata and abstracts (not PMC full text).
 
 ## Features
 
 - **Article Search**: Search PubMed database with flexible query terms
-- **Article Download**: Retrieve full article metadata, abstracts, and available content  
-- **Batch Operations**: Download multiple articles in a single request
-- **Article Summaries**: Get document summaries with metadata
-- **Multiple Formats**: Support for XML, JSON, and text output formats
+- **Article Summaries**: Structured JSON metadata (title, authors, DOI, PMCID)
+- **Article Download**: PubMed citation/abstract (not PMC full text)
+- **Batch Operations**: Up to 50 citations per request
+- **Multiple Formats**: XML or MEDLINE text for citations; JSON for search and summaries
 - **Rate Limiting**: Automatic rate limiting to respect PubMed API limits
 - **Error Handling**: Robust error handling for API failures
 
 ## Installation
 
-### Quick Setup (Recommended)
+1. **Clone** this repository
+2. **Install**:
+   ```bash
+   make install
+   ```
+   Creates a virtual environment and installs dependencies.
+3. **Configure NCBI credentials** (optional but recommended):
+   ```bash
+   make configure
+   ```
+   Prompts for your API key and email, then writes `~/.pubmed-mcp/.env` (mode `600`).
+   To overwrite an existing file: `make configure FORCE=1`.
+4. **Print a Cursor / Claude Desktop snippet**:
+   ```bash
+   make print-mcp
+   ```
 
-1. **Clone or download** this repository
-2. **Run the setup script**:
-   ```bash
-   ./setup.sh
-   ```
-   This will create a virtual environment, install dependencies, and provide next steps.
-
-### Manual Setup
-
-1. **Clone or download** this repository
-2. **Create and activate virtual environment**:
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-3. **Install dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. **Configure environment** (optional but recommended):
-   ```bash
-   cp .env.example .env
-   # Edit .env file with your NCBI API key and email
-   ```
+Get a free NCBI API key at: https://www.ncbi.nlm.nih.gov/account/settings/
 
 ## Configuration
 
-### Environment Variables
+Credentials are loaded in this order (later files only fill missing keys; process env always wins):
 
-Create a `.env` file with the following optional configuration:
+1. `NCBI_API_KEY` / `NCBI_EMAIL` already in the environment (for example Cursor `mcp.json` `env`)
+2. `~/.pubmed-mcp/.env`
+3. A repo-local `.env` (legacy; still works if you already have one)
 
-- `NCBI_API_KEY`: Your NCBI API key (increases rate limit from 3 to 10 requests/second)
-- `NCBI_EMAIL`: Your email address (recommended by NCBI for API usage tracking)
+Variables:
 
-Get your free NCBI API key at: https://www.ncbi.nlm.nih.gov/account/settings/
+- `NCBI_API_KEY`: NCBI API key (increases rate limit from 3 to 10 requests/second)
+- `NCBI_EMAIL`: Email address (recommended by NCBI for API usage tracking)
+
+The server does not create `~/.pubmed-mcp/` on startup. Use `make configure` or copy `.env.example` to `~/.pubmed-mcp/.env`.
 
 ## Usage
 
@@ -80,16 +76,11 @@ The server will start and listen for MCP connections via stdio.
 Search PubMed for articles matching a query.
 
 **Parameters:**
-- `query` (string, required): Search query (e.g., "COVID-19 vaccines", "machine learning AND healthcare")
-- `max_results` (int, optional): Maximum results to return (default: 20, max: 200)
-- `sort` (string, optional): Sort order - "relevance", "pub_date", or "first_author" (default: "relevance")
+- `query`: PubMed query. Prefer field tags: `CRISPR[Title]`, `2023[PDAT]`, `Smith J[Author]`
+- `max_results`: default 20, hard cap 200 (`truncated` if clamped)
+- `sort`: `relevance` (default), `pub_date` (newest first), `first_author`
 
-**Returns:**
-- `pmids`: List of PubMed IDs
-- `total_count`: Total number of matching articles
-- `query_used`: The search query executed
-- `results_returned`: Number of results returned
-- `sort_order`: Sort order used
+**Returns:** PMIDs plus `total_count`, `query_translation`, truncation fields. No titles — use `get_article_summaries`.
 
 **Example:**
 ```json
@@ -102,46 +93,31 @@ Search PubMed for articles matching a query.
 
 #### 2. `download_article`
 
-Download article details by PubMed ID.
+Citation record (abstract / MEDLINE), **not** PMC full text.
 
 **Parameters:**
-- `pmid` (string, required): PubMed ID (e.g., "33073741")
-- `format_type` (string, optional): Content format - "abstract", "medline", or "full" (default: "abstract")
-- `return_mode` (string, optional): Return format - "xml", "text", or "json" (default: "xml")
+- `pmid`
+- `format_type`: `abstract` (default), `medline`, or `full` (still citation XML; response includes a `warning`)
+- `return_mode`: `xml` or `text`. Prefer `text`. `json` falls back to XML.
 
-**Returns:**
-- `pmid`: The PubMed ID
-- `content`: Article content in requested format
-- `format_type`: Format type used
-- `return_mode`: Return mode used
-- `content_length`: Length of content
+**Returns:** `content`, `return_mode` actually served, `requested_return_mode`
 
 #### 3. `download_articles_batch`
 
-Download multiple articles in a single request.
-
-**Parameters:**
-- `pmids` (list, required): List of PubMed IDs
-- `format_type` (string, optional): Content format (default: "abstract")
-- `return_mode` (string, optional): Return format (default: "xml")
-
-**Returns:**
-- `pmids`: List of requested PMIDs
-- `content`: Combined article content
-- `article_count`: Number of articles requested
-- `content_length`: Length of content
+Same as `download_article`, one combined blob. Max 50 PMIDs; extras set `truncated` / `dropped_count`.
 
 #### 4. `get_article_summaries`
 
-Get document summaries for articles (metadata without full content).
+Get document summaries (ESummary JSON 2.0). No abstracts — use `download_article` for those.
 
 **Parameters:**
 - `pmids` (list, required): List of PubMed IDs
 
 **Returns:**
-- `pmids`: List of requested PMIDs
-- `summaries`: XML summary data
-- `article_count`: Number of articles requested
+- `articles`: title, authors, journal, pubdate, doi, pmcid, pubtype, retracted, has_abstract
+- `errors`: NCBI errors for invalid PMIDs
+- `article_count`: Number of parsed articles
+- `truncated` / `dropped_count` if more than 50 PMIDs were requested
 
 ## Search Query Examples
 
@@ -167,9 +143,9 @@ Get document summaries for articles (metadata without full content).
 
 ## Integration with Claude Desktop
 
-### Option 1: Using .env file (Recommended)
+### Option 1: Home config file (Recommended)
 
-If you configured your API key in the `.env` file during installation:
+Run `make configure` so credentials live in `~/.pubmed-mcp/.env`, then `make print-mcp` and paste the result. It looks like:
 
 ```json
 {
@@ -201,7 +177,7 @@ Alternatively, you can specify the API key directly in the Claude Desktop config
 }
 ```
 
-**Recommendation**: Use Option 1 (.env file) for better security and easier management.
+**Recommendation**: Use Option 1 (`~/.pubmed-mcp/.env`) so secrets stay out of the clone and out of `mcp.json`.
 
 **Note**: Make sure to use the full path to the Python executable in the virtual environment (`venv/bin/python`) to ensure the correct dependencies are available.
 
@@ -209,7 +185,9 @@ Alternatively, you can specify the API key directly in the Claude Desktop config
 
 - **Without API key**: 3 requests per second
 - **With API key**: 10 requests per second
-- **Batch size limit**: 50 articles per batch request
+- **Batch size limit**: 50 PMIDs per batch/summary call (`truncated` + `dropped_count` if more were requested)
+- **Search cap**: `max_results` is 1–200 (same truncation fields)
+- Every NCBI call sends `tool=pubmed-mcp` (and `email` / `api_key` when configured)
 
 ## Error Handling
 
@@ -225,13 +203,16 @@ The server provides comprehensive error handling:
 ```
 pubmed-mcp/
 ├── server.py              # Main MCP server implementation
-├── pubmed_client.py       # PubMed API client wrapper
-├── requirements.txt       # Python dependencies
-├── setup.sh              # Automated setup script
+├── src/config.py          # Loads ~/.pubmed-mcp/.env then repo .env
+├── src/client.py          # PubMed API client wrapper
+├── src/limits.py          # max_results / PMID batch caps
+├── src/ncbi_json.py       # ESearch / ESummary JSON allowlist
+├── Makefile               # install / configure / print-mcp
+├── pyproject.toml         # Project metadata and dependencies
 ├── .gitignore            # Git ignore file
 ├── README.md             # This file
 ├── .env.example          # Environment variables template
-└── venv/                 # Virtual environment (created by setup)
+└── venv/                 # Virtual environment (created by make install)
 ```
 
 ### Dependencies
